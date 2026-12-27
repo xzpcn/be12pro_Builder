@@ -11,7 +11,7 @@
 
 - **无线**：联发科闭源 Wi-Fi 7 驱动栈（MT7992，BE7200，2.4G + 5G），WARP 3.1 WED 硬件卸载
 - **转发 / CPU**：`kmod-mediatek_hnat`、`luci-app-turboacc-mtk`、`luci-app-eqos-mtk`
-- **翻墙**：预装 **honk**（[daeuniverse/honk](https://github.com/daeuniverse/honk) `v0.1.0-beta.8`，aarch64 musl 预编译 `honk-core`）+ `luci-app-honk` 管理页，内核级 BTF 已开（`CONFIG_KERNEL_DEBUG_INFO_BTF=y`，配 `vmlinux-btf-builtin`），带 `kmod-veth` / `kmod-sched-bpf` / `kmod-nft-queue` / `kmod-nfnetlink-queue` / `kmod-nft-core` / `kmod-nf-conntrack` / `v2ray-geoip` / `v2ray-geosite`
+- **预装**：honk
 - **其它**：Vantage 主题、Argon 主题、UPnP；可选 docker（dispatch 时把 `docker` 设 `true`，追加 `config/docker.config`）
 
 ## 目录结构
