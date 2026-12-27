@@ -1,4 +1,4 @@
-# OpenWrt Builder
+# tenda be12pro Builder
 
 这是一个基于 GitHub Actions 的 OpenWrt/ImmortalWrt 固件构建仓库，主要用于按设备配置自动拉取源码、注入自定义包、应用默认设置并产出固件。
 
