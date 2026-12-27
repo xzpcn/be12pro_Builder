@@ -51,32 +51,12 @@ on:
         description: Custom default settings package path.
         default: ./default-settings-m0eak
         type: string
-      cache_toolchain:
-        description: Whether to enable toolchain cache.
-        default: "true"
-        type: string
       timezone:
         description: Runner timezone.
         default: Asia/Shanghai
         type: string
       install_automake_117:
         description: Install local Automake 1.17 before cloning source.
-        default: false
-        type: boolean
-      sonic_fullcone:
-        description: Apply Sonic Fullcone patch after feeds install.
-        default: false
-        type: boolean
-      shared_build:
-        description: Build IPQ profiles together with separate device root filesystems.
-        default: false
-        type: boolean
-      shared_docker:
-        description: Append docker config in shared mode.
-        default: false
-        type: boolean
-      producer_validation:
-        description: Export and validate a standalone shared-build ImageBuilder bundle.
         default: false
         type: boolean
       filogic_profile:
@@ -110,6 +90,7 @@ jobs:
       source_commit: ${{ steps.clone-source.outputs.source-commit }}
       filogic_toolchain_key: ${{ steps.filogic-contract.outputs.key }}
     steps:
+
       - name: Checkout repository
         uses: actions/checkout@main
 
@@ -127,12 +108,7 @@ jobs:
           echo "diy_p1_sh=${{ inputs.diy_p1_sh }}"
           echo "diy_p2_sh=${{ inputs.diy_p2_sh }}"
           echo "default_setting=${{ inputs.default_setting }}"
-          echo "cache_toolchain=${{ inputs.cache_toolchain }}"
           echo "install_automake_117=${{ inputs.install_automake_117 }}"
-          echo "sonic_fullcone=${{ inputs.sonic_fullcone }}"
-          echo "shared_build=${{ inputs.shared_build }}"
-          echo "shared_docker=${{ inputs.shared_docker }}"
-          echo "producer_validation=${{ inputs.producer_validation }}"
           for path in \
             "${{ inputs.config_file }}" \
             "${{ inputs.extra_config_file }}" \
@@ -323,13 +299,6 @@ jobs:
         shell: bash
         run: cd openwrt && ./scripts/feeds install -a
 
-      - name: Apply Sonic Fullcone patch
-        if: ${{ inputs.sonic_fullcone }}
-        shell: bash
-        run: |
-          cd openwrt
-          curl -sSL https://raw.githubusercontent.com/mufeng05/openwrt-sonic-fullcone/master/add_sonic_fullcone.sh | bash
-
       - name: Apply custom config and run custom script part 2
         shell: bash
         env:
@@ -337,90 +306,25 @@ jobs:
         run: |
           [ -e "$GITHUB_WORKSPACE/${{ inputs.default_setting }}" ] && mv "$GITHUB_WORKSPACE/${{ inputs.default_setting }}" openwrt/package/default-settings-m0eak
           [ -d "$GITHUB_WORKSPACE/files" ] && mv "$GITHUB_WORKSPACE/files" openwrt/files
-          if ${{ inputs.producer_validation }} && ! ${{ inputs.shared_build }}; then
-            echo "Producer validation requires shared_build=true" >&2
-            exit 1
+          if [ -n "${SOURCE_CONFIG_FILE:-}" ]; then
+            cat "openwrt/$SOURCE_CONFIG_FILE" "${{ inputs.config_file }}" > openwrt/.config
+          else
+            [ -e "${{ inputs.config_file }}" ] && mv "${{ inputs.config_file }}" openwrt/.config
           fi
-          if ${{ inputs.shared_build }}; then
-            cd openwrt
+          if [ -n "${{ inputs.extra_config_file }}" ] && [ -e "${{ inputs.extra_config_file }}" ]; then
+            cat "${{ inputs.extra_config_file }}" >> openwrt/.config
+          fi
+          cd openwrt
+          if [ -n "${{ inputs.diy_p2_sh }}" ]; then
             chmod +x "$GITHUB_WORKSPACE/${{ inputs.diy_p2_sh }}"
             "$GITHUB_WORKSPACE/${{ inputs.diy_p2_sh }}"
-            cp "$GITHUB_WORKSPACE/config/axt1800.config" .config
-            echo "::group::Refresh package metadata"
-            make prepare-tmpinfo
-            echo "::endgroup::"
-            DOCKER_ARGS=()
-            if ${{ inputs.shared_docker }}; then
-              DOCKER_ARGS=(--docker)
-            fi
-            mkdir -p .ipq-shared-baselines
-            for pair in "AXT-1800:axt1800.config" "JDC-AX6600:jdcax6600.config"; do
-              device="${pair%%:*}"
-              cp "$GITHUB_WORKSPACE/config/${pair#*:}" .config
-              if ${{ inputs.shared_docker }}; then
-                cat "$GITHUB_WORKSPACE/config/docker-ipq.config" >> .config
-              fi
-              make defconfig 2>&1 | tee ".ipq-shared-baselines/$device.log"
-              if grep -Eq 'error:|recursive dependency' ".ipq-shared-baselines/$device.log"; then
-                echo "Invalid single-device configuration: $device" >&2
-                exit 1
-              fi
-              cp .config ".ipq-shared-baselines/$device.config"
-            done
-            python3 "$GITHUB_WORKSPACE/sh/ipq-shared-build.py" \
-              generate \
-              --project-root "$GITHUB_WORKSPACE" \
-              --source-root "$PWD" \
-              --device AXT-1800 --device JDC-AX6600 \
-              "${DOCKER_ARGS[@]}" \
-              --baseline-dir .ipq-shared-baselines \
-              --out .config
-          else
-            if [ -n "${SOURCE_CONFIG_FILE:-}" ]; then
-              cat "openwrt/$SOURCE_CONFIG_FILE" "${{ inputs.config_file }}" > openwrt/.config
-            else
-              [ -e "${{ inputs.config_file }}" ] && mv "${{ inputs.config_file }}" openwrt/.config
-            fi
-            if [ -n "${{ inputs.extra_config_file }}" ] && [ -e "${{ inputs.extra_config_file }}" ]; then
-              cat "${{ inputs.extra_config_file }}" >> openwrt/.config
-            fi
-            cd openwrt
-            if [ -n "${{ inputs.diy_p2_sh }}" ]; then
-              chmod +x "$GITHUB_WORKSPACE/${{ inputs.diy_p2_sh }}"
-              "$GITHUB_WORKSPACE/${{ inputs.diy_p2_sh }}"
-            fi
           fi
           echo "::group::Pre-defconfig workspace snapshot"
           pwd
           ls -ld package/default-settings-m0eak files .config 2>/dev/null || true
           grep -E '^(CONFIG_TARGET|CONFIG_PACKAGE_(docker|dockerd|luci-app-dockerman|containerd|runc))' .config || true
           echo "::endgroup::"
-          if ${{ inputs.shared_build }}; then
-            if ${{ inputs.producer_validation }}; then
-              for symbol in CONFIG_IB CONFIG_IB_STANDALONE CONFIG_USE_APK; do
-                sed -i -E "/^(# )?${symbol}(=| is not set)/d" .config
-              done
-              printf '%s\n' \
-                'CONFIG_IB=y' \
-                'CONFIG_IB_STANDALONE=y' \
-                'CONFIG_USE_APK=y' >> .config
-            fi
-            make defconfig 2>&1 | tee .ipq-shared-baselines/shared.log
-            if grep -Eq 'error:|recursive dependency' .ipq-shared-baselines/shared.log; then
-              echo "Invalid shared configuration" >&2
-              exit 1
-            fi
-          else
-            make defconfig
-          fi
-          if ${{ inputs.producer_validation }}; then
-            for symbol in CONFIG_IB CONFIG_IB_STANDALONE CONFIG_USE_APK; do
-              if ! grep -Fxq "${symbol}=y" .config; then
-                echo "Producer validation requires ${symbol}=y after defconfig" >&2
-                exit 1
-              fi
-            done
-          fi
+          make defconfig
           echo "::group::Current diffconfig"
           ./scripts/diffconfig.sh
           echo "::endgroup::"
@@ -443,14 +347,14 @@ jobs:
           echo "MT7987 toolchain key $key"
 
       - name: Build and archive MT7987 host tools and toolchain
-        if: ${{ inputs.filogic_toolchain_producer && !inputs.producer_validation }}
+        if: ${{ inputs.filogic_toolchain_producer }}
         shell: bash
         run: |
           python3 sh/filogic-build.py build-tools "$OPENWRT_PATH" "$RUNNER_TEMP/mt7987.json" --jobs "$(nproc)"
           python3 sh/filogic-build.py pack "$OPENWRT_PATH" "$RUNNER_TEMP/mt7987.json" "$RUNNER_TEMP/mt7987-toolchain"
 
       - name: Upload MT7987 toolchain artifact
-        if: ${{ inputs.filogic_toolchain_producer && !inputs.producer_validation }}
+        if: ${{ inputs.filogic_toolchain_producer }}
         uses: actions/upload-artifact@main
         with:
           name: mt7987-toolchain-${{ github.run_id }}-${{ steps.filogic-contract.outputs.key }}
@@ -474,77 +378,6 @@ jobs:
         run: |
           python3 sh/filogic-build.py restore "$OPENWRT_PATH" "$RUNNER_TEMP/mt7987.json" \
             "$RUNNER_TEMP/mt7987-toolchain" "$PRODUCER_KEY"
-
-      - name: Audit shared normalized package intent
-        if: ${{ inputs.shared_build }}
-        shell: bash
-        run: |
-          cd openwrt
-          DOCKER_ARGS=()
-          if ${{ inputs.shared_docker }}; then DOCKER_ARGS=(--docker); fi
-          python3 "$GITHUB_WORKSPACE/sh/ipq-shared-build.py" audit-normalized \
-            --project-root "$GITHUB_WORKSPACE" \
-            --source-root "$PWD" \
-            --normalized-config .config \
-            --baseline-dir .ipq-shared-baselines \
-            --device AXT-1800 --device JDC-AX6600 \
-            "${DOCKER_ARGS[@]}"
-          python3 "$GITHUB_WORKSPACE/sh/ipq-shared-build.py" patch-manifests \
-            --source-root "$PWD"
-
-      - name: Fingerprint shared cache inputs
-        id: cache-input
-        if: ${{ inputs.filogic_profile == '' }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd openwrt
-
-          fingerprint=$(
-            {
-              printf 'config=%s\n' "$(sha256sum .config | cut -d ' ' -f1)"
-              printf 'feeds-conf=%s\n' "$(sha256sum feeds.conf.default | cut -d ' ' -f1)"
-
-              for feed_dir in feeds/*; do
-                [ -d "$feed_dir" ] || continue
-                feed_root=$(git -C "$feed_dir" rev-parse --show-toplevel 2>/dev/null) || continue
-                feed_path=$(cd "$feed_dir" && pwd -P)
-                [ "$feed_root" = "$feed_path" ] || continue
-                commit=$(git -C "$feed_dir" rev-parse --verify HEAD)
-                printf 'feed:%s=%s\n' "${feed_dir#feeds/}" "$commit"
-              done
-
-              golang_feed=feeds/packages/lang/golang
-              if [ -d "$golang_feed" ]; then
-                golang_root=$(git -C "$golang_feed" rev-parse --show-toplevel 2>/dev/null || true)
-                golang_path=$(cd "$golang_feed" && pwd -P)
-                if [ "$golang_root" = "$golang_path" ]; then
-                  commit=$(git -C "$golang_feed" rev-parse --verify HEAD)
-                  printf 'golang-feed=%s\n' "$commit"
-                fi
-              fi
-
-              for custom_dir in package/custom/*; do
-                [ -d "$custom_dir" ] || continue
-                custom_root=$(git -C "$custom_dir" rev-parse --show-toplevel 2>/dev/null) || continue
-                custom_path=$(cd "$custom_dir" && pwd -P)
-                [ "$custom_root" = "$custom_path" ] || continue
-                commit=$(git -C "$custom_dir" rev-parse --verify HEAD)
-                printf 'custom:%s=%s\n' "${custom_dir#package/custom/}" "$commit"
-              done
-            } | LC_ALL=C sort | sha256sum | cut -d ' ' -f1
-          )
-
-          echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
-          echo "Shared cache input fingerprint: $fingerprint"
-
-      - name: Cache toolchain
-        uses: HiGarfield/cachewrtbuild@main
-        if: ${{ inputs.cache_toolchain != 'false' && inputs.filogic_profile == '' }}
-        with:
-          ccache: true
-          mixkey: ${{ github.workflow }}-${{ inputs.workflow_name }}-${{ hashFiles(inputs.config_file, '**/scripts-part*.sh') }}-${{ steps.cache-input.outputs.fingerprint }}
-          prefix: ${{ steps.clone-source.outputs.openwrt-path }}
 
       - name: Download packages
         if: ${{ !inputs.filogic_toolchain_producer }}
@@ -578,121 +411,6 @@ jobs:
             --unsquashfs "$OPENWRT_PATH/staging_dir/host/bin/unsquashfs4" \
             --packageinfo "$OPENWRT_PATH/tmp/.packageinfo"
 
-      - name: Stage and validate IPQ ImageBuilder producer
-        if: ${{ inputs.producer_validation }}
-        shell: bash
-        env:
-          BUILDER_REVISION: ${{ github.sha }}
-        run: |
-          set -euo pipefail
-          cd openwrt
-
-          TARGET_DIR="bin/targets/qualcommax/ipq60xx"
-          BUNDLE="$GITHUB_WORKSPACE/ipq-imagebuilder-producer"
-          mapfile -d '' IMAGEBUILDERS < <(
-            find "$TARGET_DIR" -maxdepth 1 -type f \
-              -name '*imagebuilder*.tar.zst' -print0
-          )
-          if [ "${#IMAGEBUILDERS[@]}" -ne 1 ]; then
-            printf 'Expected exactly one ImageBuilder archive under %s, found %s\n' \
-              "$TARGET_DIR" "${#IMAGEBUILDERS[@]}" >&2
-            printf '%s\n' "${IMAGEBUILDERS[@]}" >&2
-            exit 1
-          fi
-
-          rm -rf "$BUNDLE"
-          mkdir -p "$BUNDLE/imagebuilder" "$BUNDLE/metadata"
-          cp "${IMAGEBUILDERS[0]}" "$BUNDLE/imagebuilder.tar.zst"
-          tar --zstd -xf "$BUNDLE/imagebuilder.tar.zst" \
-            -C "$BUNDLE/imagebuilder" --strip-components=1
-
-          [ -s "$BUNDLE/imagebuilder/.config" ] || {
-            echo "ImageBuilder archive is missing .config" >&2
-            exit 1
-          }
-          for symbol in CONFIG_IB CONFIG_IB_STANDALONE CONFIG_USE_APK; do
-            if ! grep -Fxq "${symbol}=y" "$BUNDLE/imagebuilder/.config"; then
-              echo "ImageBuilder archive does not preserve ${symbol}=y" >&2
-              exit 1
-            fi
-          done
-
-          PROFILES="$TARGET_DIR/profiles.json"
-          [ -s "$PROFILES" ] || {
-            echo "Build output is missing $PROFILES" >&2
-            exit 1
-          }
-          cp "$PROFILES" "$BUNDLE/imagebuilder/profiles.json"
-          cp "$BUNDLE/imagebuilder/.config" "$BUNDLE/metadata/.config"
-          cp .config "$BUNDLE/metadata/source.config"
-          cp "$BUNDLE/imagebuilder/.targetinfo" "$BUNDLE/metadata/targetinfo"
-          cp "$BUNDLE/imagebuilder/.packageinfo" "$BUNDLE/metadata/packageinfo"
-          cp "$PROFILES" "$BUNDLE/metadata/profiles.json"
-          python3 "$GITHUB_WORKSPACE/sh/ipq-imagebuilder-producer.py" stage-recovery \
-            --source-dir "$TARGET_DIR" \
-            --bundle-root "$BUNDLE"
-
-          if grep -Fxq 'CONFIG_SIGNATURE_CHECK=y' .config; then
-            PRIVATE_KEY="$PWD/private-key.pem"
-            [ -s "$PRIVATE_KEY" ] || {
-              echo "Signed APK build is missing private-key.pem" >&2
-              exit 1
-            }
-            mkdir -p "$BUNDLE/imagebuilder/keys"
-            cp "$PRIVATE_KEY" "$BUNDLE/imagebuilder/keys/local-private-key.pem"
-            trap 'rm -f "$BUNDLE/imagebuilder/keys/local-private-key.pem"' EXIT
-          fi
-          rm -f "$BUNDLE/imagebuilder/packages/packages.adb"
-          make -C "$BUNDLE/imagebuilder" package_index V=s
-          rm -f "$BUNDLE/imagebuilder/keys/local-private-key.pem"
-          trap - EXIT
-
-          python3 "$GITHUB_WORKSPACE/sh/ipq-imagebuilder-producer.py" package-intent \
-            --bundle-root "$BUNDLE" \
-            --config .config \
-            --manifest-dir "$TARGET_DIR"
-
-          python3 "$GITHUB_WORKSPACE/sh/ipq-imagebuilder-producer.py" normalize-host-tools \
-            --bundle-root "$BUNDLE"
-
-          ZSTD="$PWD/staging_dir/host/bin/zstd"
-          [ -x "$ZSTD" ] || {
-            echo "Host zstd tool is missing: $ZSTD" >&2
-            exit 1
-          }
-          tar -I "$ZSTD -T0 --ultra -20" \
-            -cf "$BUNDLE/imagebuilder.repacked.tar.zst" \
-            -C "$BUNDLE" imagebuilder
-          mv "$BUNDLE/imagebuilder.repacked.tar.zst" "$BUNDLE/imagebuilder.tar.zst"
-          ARCHIVE_LIST="$(mktemp "$RUNNER_TEMP/ipq-imagebuilder-list.XXXXXX")"
-          tar -I "$ZSTD -d" -tf "$BUNDLE/imagebuilder.tar.zst" > "$ARCHIVE_LIST"
-          if ! grep -Fxq 'imagebuilder/packages/packages.adb' "$ARCHIVE_LIST"; then
-            rm -f "$ARCHIVE_LIST"
-            echo "Repacked ImageBuilder archive is missing its APK repository index" >&2
-            exit 1
-          fi
-          rm -f "$ARCHIVE_LIST"
-
-          python3 "$GITHUB_WORKSPACE/sh/ipq-imagebuilder-producer.py" seal \
-            --bundle-root "$BUNDLE" \
-            --source-root "$PWD" \
-            --target qualcommax/ipq60xx \
-            --architecture aarch64_cortex-a53 \
-            --builder-revision "$BUILDER_REVISION"
-          python3 "$GITHUB_WORKSPACE/sh/ipq-imagebuilder-producer.py" validate \
-            --bundle-root "$BUNDLE"
-
-      - name: Upload IPQ ImageBuilder producer artifact
-        if: ${{ inputs.producer_validation }}
-        uses: actions/upload-artifact@main
-        with:
-          name: ipq-imagebuilder-producer-${{ github.run_id }}
-          path: ${{ github.workspace }}/ipq-imagebuilder-producer/
-          include-hidden-files: true
-          if-no-files-found: error
-          compression-level: 0
-          overwrite: true
-
       - name: Remove temporary build files
         if: ${{ success() && !inputs.filogic_toolchain_producer }}
         shell: bash
@@ -702,117 +420,23 @@ jobs:
 
       - name: Organize firmware files
         id: organize
-        if: ${{ !inputs.producer_validation && !inputs.filogic_toolchain_producer }}
-        shell: bash
-        env:
-          FILOGIC_PROFILE: ${{ inputs.filogic_profile }}
-        run: |
-          if [ -n "$FILOGIC_PROFILE" ]; then
-            echo "firmware-path=$RUNNER_TEMP/filogic-firmware" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          cd openwrt/bin/targets/*/*
-          rm -rf packages
-          if ${{ inputs.shared_build }}; then
-            OUT="$GITHUB_WORKSPACE/all-artifacts"
-            rm -rf "$OUT"
-            python3 "$GITHUB_WORKSPACE/sh/ipq-shared-build.py" split-outputs \
-              --source-dir "$PWD" \
-              --destination "$OUT" \
-              --device AXT-1800 --device JDC-AX6600
-          fi
-          echo "::group::Firmware files"
-          pwd
-          find . -maxdepth 1 -type f -printf '%f %s bytes\n' | sort
-          echo "::endgroup::"
-          echo "FIRMWARE_PATH=$PWD" >> "$GITHUB_ENV"
-          echo "firmware-path=$PWD" >> "$GITHUB_OUTPUT"
-
-      - name: Extract per-device package lists (shared)
-        if: ${{ inputs.shared_build && !inputs.producer_validation }}
+        if: ${{ !inputs.filogic_toolchain_producer }}
         shell: bash
         run: |
-          set -euo pipefail
-          OUT="$GITHUB_WORKSPACE/all-artifacts"
-          for pair in \
-            "AXT-1800:firmware-AXT-1800" \
-            "JDC-AX6600:firmware-JDC-AX6600"; do
-            device="${pair%%:*}"
-            dir="$OUT/${pair##*:}"
-            mkdir -p "$OUT/package-list-$device"
-            # Require exactly one per-device manifest and reuse it for the list.
-            manifest=$(find "$dir" -maxdepth 1 -name '*.manifest' -print -quit)
-            [ -n "$manifest" ] || { echo "missing manifest for $device" >&2; exit 1; }
-            python3 "$GITHUB_WORKSPACE/sh/ipq-shared-build.py" package-list \
-              --manifest "$manifest" \
-              --out "$OUT/package-list-$device/packages.txt"
-          done
-
-      - name: Extract LuCI package list from final build config
-        if: ${{ !inputs.shared_build && !inputs.filogic_toolchain_producer && inputs.filogic_profile == '' }}
-        shell: bash
-        run: |
-          CONFIG_BUILDINFO="${{ steps.organize.outputs.firmware-path }}/config.buildinfo"
-          echo "::group::LuCI package extraction from final config"
-          echo "Extracting LuCI packages from $CONFIG_BUILDINFO"
-          if [ ! -s "$CONFIG_BUILDINFO" ]; then
-            echo "ERROR: final config.buildinfo not found or empty: $CONFIG_BUILDINFO" >&2
-            exit 1
-          fi
-          wc -l "$CONFIG_BUILDINFO"
-          sha256sum "$CONFIG_BUILDINFO"
-
-          grep -E '^CONFIG_PACKAGE_luci-app-[^=]+=[ym]$' "$CONFIG_BUILDINFO" | \
-            sed -e 's/^CONFIG_PACKAGE_//g' -e 's/=[ym]$//g' | \
-            sort > "$GITHUB_WORKSPACE/packages.txt" || true
-
-          if [ -s "$GITHUB_WORKSPACE/packages.txt" ]; then
-            cat "$GITHUB_WORKSPACE/packages.txt"
-          else
-            echo "No LuCI package information found in final build config." > "$GITHUB_WORKSPACE/packages.txt"
-          fi
-          echo "::endgroup::"
+          echo "firmware-path=$RUNNER_TEMP/filogic-firmware" >> "$GITHUB_OUTPUT"
 
       - name: Upload package list artifact
         uses: actions/upload-artifact@main
-        if: ${{ !inputs.shared_build && !inputs.producer_validation && !inputs.filogic_toolchain_producer }}
+        if: ${{ !inputs.filogic_toolchain_producer }}
         with:
           name: package-list-${{ inputs.device }}
-          path: ${{ inputs.filogic_profile != '' && format('{0}/filogic-package-list/', runner.temp) || format('{0}/packages.txt', github.workspace) }}
-          if-no-files-found: ${{ inputs.filogic_profile != '' && 'error' || 'warn' }}
-
-      - name: Upload AXT package list artifact (shared)
-        if: ${{ inputs.shared_build && !inputs.producer_validation }}
-        uses: actions/upload-artifact@main
-        with:
-          name: package-list-AXT-1800
-          path: ${{ github.workspace }}/all-artifacts/package-list-AXT-1800/*
-
-      - name: Upload JDC package list artifact (shared)
-        if: ${{ inputs.shared_build && !inputs.producer_validation }}
-        uses: actions/upload-artifact@main
-        with:
-          name: package-list-JDC-AX6600
-          path: ${{ github.workspace }}/all-artifacts/package-list-JDC-AX6600/*
+          path: ${{ runner.temp }}/filogic-package-list/
+          if-no-files-found: error
 
       - name: Upload firmware artifact
-        if: ${{ !inputs.shared_build && !inputs.producer_validation && !inputs.filogic_toolchain_producer }}
         uses: actions/upload-artifact@main
+        if: ${{ !inputs.filogic_toolchain_producer }}
         with:
           name: firmware-${{ inputs.device }}
           path: ${{ steps.organize.outputs.firmware-path }}
-          if-no-files-found: ${{ inputs.filogic_profile != '' && 'error' || 'warn' }}
-
-      - name: Upload AXT firmware artifact (shared)
-        if: ${{ inputs.shared_build && !inputs.producer_validation }}
-        uses: actions/upload-artifact@main
-        with:
-          name: firmware-AXT-1800
-          path: ${{ github.workspace }}/all-artifacts/firmware-AXT-1800
-
-      - name: Upload JDC firmware artifact (shared)
-        if: ${{ inputs.shared_build && !inputs.producer_validation }}
-        uses: actions/upload-artifact@main
-        with:
-          name: firmware-JDC-AX6600
-          path: ${{ github.workspace }}/all-artifacts/firmware-JDC-AX6600
+          if-no-files-found: error
