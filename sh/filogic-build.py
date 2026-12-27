@@ -13,15 +13,16 @@ import tarfile
 import tempfile
 
 
-RADIOS = {"glinet_gl-mt3600be": ("MT7993", "BE3600"), "tenda_be12-pro": ("MT7992", "BE7200")}
-MT3600BE_PACKAGES = {"luci-app-ttyd", "ttyd", "luci-app-wifischedule", "wifischedule"}
-MT3600BE_CUSTOM_PACKAGES = {
-    "default-settings-m0eak",
-    "easytier",
-    "fancontrol",
-    "luci-app-easytier",
-    "luci-app-fancontrol",
-    "luci-app-passwall2",
+RADIOS = {"tenda_be12-pro": ("MT7992", "BE7200")}
+FORBIDDEN_CHIP = "MT7993"
+HONK_PACKAGES = {
+    "honk",
+    "luci-app-honk",
+    "luci-lib-daeuniverse",
+    "vmlinux-btf-builtin",
+}
+BE12PRO_CUSTOM_PACKAGES = {
+    "luci-app-turboacc-mtk",
     "luci-app-vantage",
     "luci-app-vantage-aps",
     "luci-theme-vantage",
@@ -47,10 +48,8 @@ def digest(path):
 def required_packages(profile, *, include_custom=False):
     chip, _ = RADIOS[profile]
     packages = {"luci", "luci-app-mtwifi-cfg", f"kmod-{chip.lower()}"}
-    if chip == "MT7993":
-        packages |= MT3600BE_PACKAGES
-        if include_custom:
-            packages |= MT3600BE_CUSTOM_PACKAGES
+    if include_custom:
+        packages |= HONK_PACKAGES | BE12PRO_CUSTOM_PACKAGES
     return packages
 
 
@@ -79,10 +78,9 @@ def audit_config(config, profile):
     for key, value in required.items():
         if config.get(key) != value:
             raise ValueError(f"{profile} requires CONFIG_{key}={value}")
-    other_chip = next(other for other, _ in RADIOS.values() if other != chip)
     for key in (
         "ALL", "ALL_KMODS", "ALL_NONSHARED", "BUILDBOT", "EXTERNAL_TOOLCHAIN",
-        f"MTK_WIFI7_CHIP_{other_chip}", f"PACKAGE_kmod-{other_chip.lower()}",
+        f"MTK_WIFI7_CHIP_{FORBIDDEN_CHIP}", f"PACKAGE_kmod-{FORBIDDEN_CHIP.lower()}",
     ):
         if config.get(key) in {"y", "m"}:
             raise ValueError(f"{profile} cannot use CONFIG_{key}={config[key]}")
@@ -278,9 +276,8 @@ def verify_images(directory, profile):
     missing = required_packages(profile, include_custom=True) - packages
     if missing:
         raise ValueError(f"{profile} manifest is missing {', '.join(sorted(missing))}")
-    other_chip = next(other for other, _ in RADIOS.values() if other != RADIOS[profile][0])
-    if f"kmod-{other_chip.lower()}" in packages:
-        raise ValueError(f"{profile} manifest includes the other device's Wi-Fi driver")
+    if f"kmod-{FORBIDDEN_CHIP.lower()}" in packages:
+        raise ValueError(f"{profile} manifest includes an unsupported device's Wi-Fi driver")
     files[qualified] = manifest
     for name in ("profiles.json", "config.buildinfo", "feeds.buildinfo", "version.buildinfo"):
         files[name] = verify_file(name)
@@ -338,9 +335,8 @@ def stage_images(directory, profile, firmware, package_list, *, unsquashfs, pack
     name = next(name for name in files if name.endswith(".manifest"))
     sysupgrade = files[name.removesuffix(".manifest") + "-squashfs-sysupgrade.bin"]
     packages = sysupgrade_packages(sysupgrade, profile, unsquashfs)
-    other_chip = next(chip for chip, _ in RADIOS.values() if chip != RADIOS[profile][0])
-    if f"kmod-{other_chip.lower()}" in packages:
-        raise ValueError(f"{profile} sysupgrade includes the other device's Wi-Fi driver")
+    if f"kmod-{FORBIDDEN_CHIP.lower()}" in packages:
+        raise ValueError(f"{profile} sysupgrade includes an unsupported device's Wi-Fi driver")
     expected = dict(line.split(" - ", 1) for line in files[name].read_text().splitlines() if line.strip())
     mismatched = sorted(pkg for pkg, version in expected.items() if packages.get(pkg) != version)
     if mismatched:

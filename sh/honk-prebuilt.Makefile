@@ -1,15 +1,15 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=honk
-PKG_VERSION:=0.1.0_beta7
+PKG_VERSION:=0.1.0_beta8
 PKG_RELEASE:=1
-HONK_GIT_TAG:=v0.1.0-beta.7
+HONK_GIT_TAG:=v0.1.0-beta.8
 HONK_ARCHIVE_NAME:=honk-core-$(HONK_GIT_TAG)-aarch64-unknown-linux-musl-stock-full
 PKG_LICENSE:=GPL-3.0-only
 PKG_LICENSE_FILES:=LICENSE
 PKG_SOURCE:=$(HONK_ARCHIVE_NAME).tar.gz
 PKG_SOURCE_URL:=https://github.com/daeuniverse/honk/releases/download/$(HONK_GIT_TAG)/
-PKG_HASH:=56edb7a721a843e5f447fbfaaa7c119526bcb247fc982b59d8d3033b1a8b3f03
+PKG_HASH:=909c6fd94bc4b6456638671cc824fe78c40536e3e9a31d7544ecb327abd4b2b8
 PKG_BUILD_DIR:=$(BUILD_DIR)/$(HONK_ARCHIVE_NAME)
 RSTRIP:=:
 
@@ -22,7 +22,7 @@ define Package/honk
   TITLE:=eBPF transparent proxy engine (honk-core) with embedded UI
   URL:=https://github.com/daeuniverse/honk
   LICENSE:=GPL-3.0-only
-  DEPENDS:=@aarch64 +kmod-veth +kmod-sched-core +kmod-sched-bpf +kmod-nft-core +kmod-nft-queue +kmod-nfnetlink-queue +kmod-nf-conntrack +vmlinux-btf-builtin +v2ray-geoip +v2ray-geosite
+  DEPENDS:=@aarch64 +libstdcpp +kmod-veth +kmod-sched-core +kmod-sched-bpf +kmod-nft-core +kmod-nft-queue +kmod-nfnetlink-queue +kmod-nf-conntrack +vmlinux-btf-builtin +v2ray-geoip +v2ray-geosite
 endef
 
 define Package/honk/conffiles
