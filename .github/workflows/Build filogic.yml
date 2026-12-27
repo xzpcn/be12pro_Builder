@@ -1,5 +1,9 @@
 name: Build filogic
 
+permissions:
+  contents: write
+  actions: write
+
 on:
   schedule:
     - cron: '17 20 * * 0'
