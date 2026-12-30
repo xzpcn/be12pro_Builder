@@ -31,6 +31,7 @@ class WorkflowContractTests(unittest.TestCase):
         workflows = ROOT / ".github/workflows"
         workflow = yaml.safe_load((workflows / "Build filogic.yml").read_text())
         reusable = yaml.safe_load((workflows / "_openwrt-build-device.yml").read_text())
+        self.assertEqual(workflow["permissions"], {"contents": "write", "actions": "write"})
         triggers = workflow[True]
         self.assertEqual(set(triggers), {"schedule", "workflow_dispatch"})
         self.assertEqual(
@@ -160,11 +161,21 @@ class WorkflowContractTests(unittest.TestCase):
         part2_text = (ROOT / "sh/scripts-part2.sh").read_text()
         self.assertIn('["https://github.com/daeuniverse/openwrt-packages"]=""', part2_text)
         self.assertIn("prepare_honk_packages", part2_text)
+        part1_text2 = (ROOT / "sh/scripts-part1.sh").read_text()
+        self.assertIn("patch-be12pro-hnat.py", part1_text2)
+        self.assertTrue((ROOT / "sh/patch-be12pro-hnat.py").is_file())
+        self.assertNotIn("be12pro_pppoe_hnat_guard", part2_text)
+        readme = (ROOT / "README.md").read_text()
+        self.assertIn("HNAT", readme)
+        self.assertIn("PPPoE", readme)
         self.assertNotIn("OpenClash", part2_text)
         self.assertNotIn("luci-app-easytier", part2_text)
         part1_text = (ROOT / "sh/scripts-part1.sh").read_text()
         self.assertNotIn("MT3600BE", part1_text)
         self.assertNotIn("AXT-1800", part1_text)
+        readme = (ROOT / "README.md").read_text()
+        self.assertIn("PR #107", readme)
+        self.assertIn("patch-be12pro-hnat", readme)
 
 
 class ConfigurationTests(unittest.TestCase):
